@@ -93,7 +93,7 @@ Local editor (optional, for looking at the canvas): `( . ./env.sh && node standi
 ## Ports
 
 - **Tests always pick free ports** (n8n, its task-runner broker, the integration harness server). Never hard-code a port in a test.
-- **Local editor ports** (in `env.sh`, n8n port and broker port +1, stand-ins port): receipt-scanner 5691/5692 and 5790. Next workflows: 5693/5694 and 5791, then 5695/5696 and 5792, and so on. Each editor has its own data folder `~/.n8n-crit-<slug>`.
+- **Local editor ports** (in `env.sh`, n8n port and broker port +1, harness adapter port): receipt-scanner 5691/5692 and 5790. Next workflows: 5693/5694 and 5791, then 5695/5696 and 5792, and so on. Each editor has its own data folder `~/.n8n-crit-<slug>`.
 
 ## The e2e lock (parallel safety)
 
@@ -101,7 +101,7 @@ Local editor (optional, for looking at the canvas): `( . ./env.sh && node standi
 
 **No per-user paths in results.** `os.tmpdir()` is a per-user folder (`/var/folders/...` on macOS). Results files say `<tmp>` instead: the harness writes the CLI output through `neutralTmp(text)`, and `LOCK_LABEL` is the lock path in that form (`<tmp>/crit-n8n-e2e.lock`). Use both for anything you write into `results/`.
 
-## Stand-ins
+## Harness adapters
 
 `lib/standin.mjs` runs one local HTTP server in the test process from modules. A module is `{ name, init(), view(state), control(state, input)?, routes }`; a route is `{ method, path, op, idempotency, auth(req), handle(req, state) }`.
 
@@ -188,7 +188,7 @@ Use `createHarness({ workflowDir, modules, env, redact, timezone })`. Per scenar
 
 - the HTTP answer (status and body)
 - the calls in order: `h.standin.log().map(e => e.op)` against an exact list
-- rows and ledger entries in `h.standin.state()`, and what the vendor stand-ins received (replies, alerts)
+- rows and ledger entries in `h.standin.state()`, and what the vendor adapters received (replies, alerts)
 - house rules over the whole log: every write has `Idempotency-Key` ending in `:<node name>` and a numeric `X-Run-Id`; reads have no key; no secret in a logged path
 
 Use test-range ids (`test-...` strings, update ids from 900000100). Write `results/e2e-summary.json` with runtime versions, totals, cleanup and per-scenario calls.
@@ -202,7 +202,7 @@ The last line depends on the claim. By default it is `Released for redelivery: <
 ## Documents per workflow
 
 - `SPEC.md`: the problem, the design by section, the table shapes, the env variables, the scenario list.
-- `VALIDATION.md`: exactly what was run (commands), the counts, the runtime versions (n8n, Node, n8n-mcp), the accepted validator warnings with reasons, and what is answered by local stand-ins.
+- `VALIDATION.md`: exactly what was run (commands), the counts, the runtime versions (n8n, Node, n8n-mcp), the accepted validator warnings with reasons, and what runs against local adapters.
 - `BUILD-LOG.md`: dated, factual notes on what broke during the build and how it was resolved.
 - `README.md`: the standard below.
 
