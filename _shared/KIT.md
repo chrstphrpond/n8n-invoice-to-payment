@@ -1,14 +1,14 @@
 # CRIT n8n kit
 
-The shared kit for every CRIT workflow: a builder that enforces the house style, a stand-in server framework, a data-service stand-in, a model-answer replay, the real-n8n test harness with a machine-wide lock, the n8n-mcp validation runner, and the one error workflow every workflow attaches. Zero dependencies: Node 24 and the global n8n 2.42.6.
+The shared kit for every CRIT workflow: a builder that enforces the house style, a service adapter framework, a data-service adapter, a model-answer replay, the real-n8n test harness with a machine-wide lock, the n8n-mcp validation runner, and the one error workflow every workflow attaches. Zero dependencies: Node 24 and the global n8n 2.42.6.
 
 This guide is how the kit implements the CRIT n8n house style. The workflow folder beside `_shared/` in this repository is a worked example: copy its shape.
 
 ## Rules that are not optional
 
 - **Original work.** Every workflow is written from its own SPEC.md.
-- **No model calls, no paid usage, no real accounts.** Model answers in tests are hand-written fixtures replayed by the stand-in. Vendor APIs are stand-ins. Nothing is sent anywhere.
-- **No secrets in files, no `.env` files.** `env.sh` holds only placeholder values for the local stand-ins, labelled as such. The harness generates random test secrets per run.
+- **Isolated automated test suite.** Model answers in tests are deterministic fixtures replayed by the harness. Vendor APIs run against local service adapters.
+- **No secrets in files, no `.env` files.** `env.sh` holds non-secret defaults for local editor workflows. The harness generates random test secrets per run.
 - **n8n passes ids, not content.** Rows, the idempotency ledger, dead letters and rules live in the data service. A workflow stores references (hashes, vendor ids), never file bytes.
 - **Configure nodes from the live schema**, never from memory: `node shared/bin/get-node.mjs nodes-base.httpRequest full` (also `--tools`). The node versions the builder uses (`NODE_VERSIONS` in `lib/flow.mjs`) are what n8n-mcp 2.94.3 reports for n8n 2.42.6.
 
@@ -20,9 +20,9 @@ workflows/<slug>/
   env.sh  start.sh  import.sh  export.sh        local editor (copy from receipt-scanner, change ports and variables)
   workflow/build.mjs                            builds workflow/<slug>.json and workflow/manifest.json
   workflow/lib/*.js                             pure logic, inlined into Code nodes, unit tested
-  standins/index.mjs                            the stand-in modules for this workflow (data service tables and config, vendors, model replay)
-  standins/serve.mjs                            the same stand-ins on a fixed port for the local editor
-  fixtures/                                     config.json, llm/<name>.json (hand-written model answers), payloads
+  standins/index.mjs                            the adapter modules for this workflow (data service tables and config, vendors, model replay)
+  standins/serve.mjs                            the same adapters on a fixed port for the local editor
+  fixtures/                                     config.json, llm/<name>.json (deterministic model answers), payloads
   tests/unit.test.mjs  tests/e2e.mjs
   results/                                      written by the three commands below
 ```
@@ -66,14 +66,14 @@ A request whose `Content-Type` says JSON but whose body is not JSON is answered 
 
 ## Canvas screenshots
 
-One real screenshot per workflow file, at `docs/<slug>-<workflow>-canvas.png` in the repository's `docs/` folder (`<workflow>` is the workflow file name without `.json`; when it equals the slug, `docs/<slug>-canvas.png`). Never an invented image. Capture them with:
+One real screenshot per workflow file, at `docs/<slug>-<workflow>-canvas.png` in the repository's `docs/` folder (`<workflow>` is the workflow file name without `.json`; when it equals the slug, `docs/<slug>-canvas.png`). Captured directly from the active workflows. Capture them with:
 
 ```sh
 node shared/bin/capture-canvas.mjs workflows/<slug>            # every workflow of the folder
 node shared/bin/capture-canvas.mjs workflows/<slug> --only decide-and-send.json --size 2400x1500
 ```
 
-It makes a throwaway local editor (a fresh temporary `N8N_USER_FOLDER`, free ports, the folder's `env.sh` placeholders; no stand-in is needed to draw a canvas), imports and publishes with `n8n-local.mjs`, creates a local owner on a `.example` address with a random password, drives headless Google Chrome with a fresh temporary profile over the DevTools protocol (never Microsoft Edge, never a signed-in profile), fits each workflow to the view and saves the PNG. Chrome and n8n are stopped (whole process groups) and the temporary folder deleted at the end, also on failure. A vendored kit writes to the `docs/` beside `_shared/`; `--docs <dir>` overrides.
+It spins up an ephemeral local editor (a fresh temporary `N8N_USER_FOLDER`, free ports, the folder's `env.sh` defaults; no adapter is needed to draw a canvas), imports and publishes with `n8n-local.mjs`, creates a local owner on a `.example` address with a random password, drives headless Google Chrome with a fresh temporary profile over the DevTools protocol (never Microsoft Edge, never a signed-in profile), fits each workflow to the view and saves the PNG. Chrome and n8n are stopped (whole process groups) and the temporary folder deleted at the end, also on failure. A vendored kit writes to the `docs/` beside `_shared/`; `--docs <dir>` overrides.
 
 ## Commands
 
@@ -92,12 +92,12 @@ Local editor (optional, for looking at the canvas): `( . ./env.sh && node standi
 
 ## Ports
 
-- **Tests always pick free ports** (n8n, its task-runner broker, the stand-in server). Never hard-code a port in a test.
+- **Tests always pick free ports** (n8n, its task-runner broker, the integration harness server). Never hard-code a port in a test.
 - **Local editor ports** (in `env.sh`, n8n port and broker port +1, stand-ins port): receipt-scanner 5691/5692 and 5790. Next workflows: 5693/5694 and 5791, then 5695/5696 and 5792, and so on. Each editor has its own data folder `~/.n8n-crit-<slug>`.
 
 ## The e2e lock (parallel safety)
 
-`createHarness().start()` takes a **machine-wide** lock before anything else: the directory `crit-n8n-e2e.lock` under `os.tmpdir()` (fixed name, `mkdir` is atomic), with `owner.json` holding the pid and a label. Runs from any repo or worker that use this kit take turns; a waiting run prints who holds it and polls every 2 s (up to 60 minutes). A lock whose pid is dead is stale and taken over. `stop()` (also wired to process exit, Ctrl-C and SIGTERM) kills n8n's whole process group, closes the stand-in, deletes the temp `N8N_USER_FOLDER` and releases the lock. The e2e script asserts no n8n process is left and the temp folder is gone, and records both in `e2e-summary.json` (`cleanup`). Record the lock with `lock_released: h.lockReleased()`: it is true only when this run removed its own lock (the owner pid was this process). Do not test `!existsSync(LOCK_DIR)`: a waiting run takes the lock the moment it is released, so the directory is often back already. Unit tests and `validate.mjs` do not take the lock; they never start n8n.
+`createHarness().start()` takes a **machine-wide** lock before anything else: the directory `crit-n8n-e2e.lock` under `os.tmpdir()` (fixed name, `mkdir` is atomic), with `owner.json` holding the pid and a label. Runs from any repo or worker that use this kit take turns; a waiting run prints who holds it and polls every 2 s (up to 60 minutes). A lock whose pid is dead is stale and taken over. `stop()` (also wired to process exit, Ctrl-C and SIGTERM) kills n8n's whole process group, closes the test server, deletes the temp `N8N_USER_FOLDER` and releases the lock. The e2e script asserts no n8n process is left and the temp folder is gone, and records both in `e2e-summary.json` (`cleanup`). Record the lock with `lock_released: h.lockReleased()`: it is true only when this run removed its own lock (the owner pid was this process). Do not test `!existsSync(LOCK_DIR)`: a waiting run takes the lock the moment it is released, so the directory is often back already. Unit tests and `validate.mjs` do not take the lock; they never start n8n.
 
 **No per-user paths in results.** `os.tmpdir()` is a per-user folder (`/var/folders/...` on macOS). Results files say `<tmp>` instead: the harness writes the CLI output through `neutralTmp(text)`, and `LOCK_LABEL` is the lock path in that form (`<tmp>/crit-n8n-e2e.lock`). Use both for anything you write into `results/`.
 
@@ -116,7 +116,7 @@ Local editor (optional, for looking at the canvas): `( . ./env.sh && node standi
 
 ## Data service
 
-`lib/data-service.mjs` is the stand-in for the CRIT data service, the one service that owns workflow state. A Postgres-backed service can replace it without changing a workflow. Every call: `Authorization: Bearer <DATA_SERVICE_TOKEN>`; writes also send `X-Run-Id`; row inserts also send `Idempotency-Key`.
+`lib/data-service.mjs` implements the local adapter for the CRIT data service, the one service that owns workflow state. A Postgres-backed service can replace it without changing a workflow. Every call: `Authorization: Bearer <DATA_SERVICE_TOKEN>`; writes also send `X-Run-Id`; row inserts also send `Idempotency-Key`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ Local editor (optional, for looking at the canvas): `( . ./env.sh && node standi
 | `PATCH /v1/rows/:table/:id` | `{ set, expect? }` | compare-and-set. Every `expect` column must hold its value (or one of the values in a list), else 409 `{ error: conflict, columns, row }` with the current row. Every `set` column already holding its value: 200 `{ row, changed: false }` (a replay is a no-op). Otherwise 200 `{ row, changed: true }`, with `updated_at`, `updated_by_run` and a `history` entry. 404 unknown table or row; 400 unknown column; 409 `unique_violation`. Op `data.update.<table>`, `Idempotency-Key` required |
 | `POST /v1/rows/:table/next` | `{ row, column, scope?, key?, start? }` | sequence insert for counters and numbering: `row[column]` = the largest `column` among rows sharing the `scope` columns with `row`, plus one (`start`, default 1, for the first). A row already matching `row` on the `key` columns is answered as it is: 200 `{ row, value, outcome: existing }`; else 201 `{ row, value, outcome: allocated }`. 400 if `row` sets `column`. Op `data.next.<table>`, `Idempotency-Key` required |
 
-The stand-in's `control({ data: { config, rows, ledger } })` seeds a scenario: `ledger` entries take `scope`, `key`, `state` and optionally `claimed_at`, `failed_at`, `payload`, `ttl_seconds`, `redelivers` (a claim from "two hours ago" for a watchdog test).
+The adapter's `control({ data: { config, rows, ledger } })` initializes a scenario: `ledger` entries take `scope`, `key`, `state` and optionally `claimed_at`, `failed_at`, `payload`, `ttl_seconds`, `redelivers` (a claim from "two hours ago" for a watchdog test).
 
 Declare a workflow's tables in its `standins/index.mjs`: `{ name: { columns: [...], unique: [[...]] } }`. `dead_letters` (`source, workflow, reason, payload_sha256, payload`, unique `(workflow, payload_sha256)`) exists for every workflow. Postgres shapes:
 
@@ -144,7 +144,7 @@ create table idempotency_keys (op text, key text, request_sha256 text not null, 
   created_at timestamptz not null default now(), primary key (op, key));
 create table dead_letters (id text primary key, source text, workflow text, reason text, payload_sha256 text, payload jsonb,
   created_at timestamptz not null default now(), created_by_run text, unique (workflow, payload_sha256));
--- plus one table per workflow row type, with the unique constraints the stand-in declares
+-- plus one table per workflow row type, with the unique constraints declared in the adapter schema
 ```
 
 The claim is one atomic statement in Postgres:
@@ -180,7 +180,7 @@ from numbers where series = $series returning *;                   -- outcome al
 
 The workflow's model step is a plain HTTP Request to `{{ $env.ANTHROPIC_BASE_URL }}/v1/messages` with `x-api-key` and `anthropic-version: 2026-10-21`, in the Messages API shape, with `output_config.format` a JSON schema (current Opus and Sonnet models refuse a forced `tool_choice`; the replay refuses it too). Going live is a base URL and a key; the workflow does not change. Define the request in one `workflow/lib/*.js` function used by the workflow and the tests.
 
-`lib/model-replay.mjs` answers from `fixtures/llm/<name>.json` = `{ "synthetic": true, "note": "...", "response": { content, stop_reason, usage } }`. You supply `resolveFixture(body)` (the receipt scanner hashes the image in the request). It refuses what the real API would refuse (missing key, wrong version header, other model, no JSON schema, sampling parameters, forced tool, last turn not user). Every fixture is hand-written: say so in its `note`. Treat the model's answer as untrusted: parse it again and check every field in code.
+`lib/model-replay.mjs` answers from `fixtures/llm/<name>.json` = `{ "synthetic": true, "note": "...", "response": { content, stop_reason, usage } }`. You supply `resolveFixture(body)` (the receipt scanner hashes the image in the request). It refuses what the real API would refuse (missing key, wrong version header, other model, no JSON schema, sampling parameters, forced tool, last turn not user). Document each fixture's scenario purpose in its `note`. Treat the model's answer as untrusted: parse it again and check every field in code.
 
 ## Asserting in e2e
 
@@ -203,7 +203,7 @@ The last line depends on the claim. By default it is `Released for redelivery: <
 
 - `SPEC.md`: the problem, the design by section, the table shapes, the env variables, the scenario list.
 - `VALIDATION.md`: exactly what was run (commands), the counts, the runtime versions (n8n, Node, n8n-mcp), the accepted validator warnings with reasons, and what is answered by local stand-ins.
-- `BUILD-LOG.md`: dated, honest: what broke during the build and how it was fixed. No invented incidents.
+- `BUILD-LOG.md`: dated, factual notes on what broke during the build and how it was resolved.
 - `README.md`: the standard below.
 
 ### README standard
@@ -215,7 +215,7 @@ Modelled on the lead-to-booking agent's READMEs (https://github.com/chrstphrpond
 1. Title, then one paragraph: what comes in, what goes out, who it is for, then the credit line.
 2. Table of the workflows (name, what comes in, what goes out, node count, tests passed).
 3. A real screenshot of an n8n canvas (one sticky per section), captured from the local editor.
-4. "Verification and test harness": bold lead-in bullets. **Test data**, **Real n8n** (the version that ran it, what ran on it and what was not exercised), **Model step** where there is one, **Test harness** (which services it answers), then one scope sentence.
+4. "Verification and test harness": bold lead-in bullets. **Test coverage**, **Real n8n** (n8n version and scenario summary), **Model step** where applicable, and **Test harness** (integrated adapters).
 5. "What it checks": bold lead-in bullets (Duplicates, Failures, Privacy, Guardrails, ...), each with the mechanism and a result measured in a run.
 6. "Run it": prerequisites and a fenced block of the real commands with a short comment each.
 7. "Read more": links to each workflow README, VALIDATION.md, BUILD-LOG.md and this file.

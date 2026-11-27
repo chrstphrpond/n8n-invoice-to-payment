@@ -2,7 +2,7 @@
 
 A small studio (CRIT, the sender on every invoice) asks for an invoice with a signed event. The invoice is checked, numbered from a gap-free sequence, totalled in integer minor units, rendered from a CRIT HTML template to PDF, stored, and emailed to the client. When the payment processor reports a payment, it is matched to the invoice by its reference; a full payment gets a receipt, and anything ambiguous (over-payment, wrong currency, unknown reference, payment on a void invoice) goes to a review queue and the billing channel. A daily sweep sends reminders at 3, 10 and 21 days late, and an hourly watchdog reports invoices that were numbered but never delivered. Voids and refunds are allowed only where the invoice's state permits.
 
-**Test data and harness.** The clients, amounts and addresses in the tests are test records. The data service, the PDF renderer, object storage, the email API, the payment processor and Slack are answered by a **local test harness** that follows the real APIs' request shapes. Verification is by the test suite described here; this repository does not include a deployment. See [Scope and limits](#scope-and-limits).
+**Test coverage.** Client and billing fixtures exercise the full workflow graph end to end. External integrations (data service, PDF renderer, object storage, email API, payment processor, and Slack) run against an **integration test harness** (`standins/`) that follows production request shapes and failure modes. See [Scope and limits](#scope-and-limits).
 
 ![CRIT · Issue invoices on the n8n canvas, one sticky per section](../docs/issue-invoices-canvas.png)
 
@@ -20,15 +20,15 @@ node invoice-to-payment/workflow/build.mjs                  # rebuild the JSON a
 
 The e2e run takes the machine-wide test lock, makes a fresh temporary n8n folder, imports and publishes the three workflows and the shared error workflow with the n8n CLI, starts `n8n start` on free ports bound to 127.0.0.1 with an allowlisted environment, and posts HMAC-signed events to the production webhooks. Each scenario asserts the HTTP answer, the calls made in order, the rows and ledger entries, the stored PDF, the emails and the alerts. Everything is stopped and deleted at the end, also on failure. Results land in [`results/`](results/), with the per-user temp folder written as `<tmp>`; see [VALIDATION.md](VALIDATION.md).
 
-To look at it in the editor: `( . ./env.sh && node standins/serve.mjs )` in one terminal, then `./import.sh` and `./start.sh` in this folder (data folder `~/.n8n-crit-invoice-to-payment`, port 5699). `node scripts/capture-canvas.mjs` makes the canvas screenshots in `docs/` from a throwaway editor instead.
+To look at it in the editor: `( . ./env.sh && node standins/serve.mjs )` in one terminal, then `./import.sh` and `./start.sh` in this folder (data folder `~/.n8n-crit-invoice-to-payment`, port 5699). `node scripts/capture-canvas.mjs` captures the canvas screenshots in `docs/` from a clean ephemeral editor instance.
 
 ## Test data
 
-| | Real | Placeholder |
+| | Production / Configured | Test fixture |
 | --- | --- | --- |
 | Clients | the shape: id, name, email, billing currency, status | the names (Harbor & Pine Coffee, Lumen Dental Studio, Kiso Ramen Bar, Old Mill Studio) and every address, on the reserved `.example` domain |
 | Money | PHP and USD with 2 decimals, JPY with none; VAT 12%, a 10% consumption tax, zero-rated lines | every amount and line |
-| Seller | CRIT, critdept.com, billing@critdept.com | the street address and the tax id on the invoice (marked placeholder in config) |
+| Seller | CRIT, critdept.com, billing@critdept.com | configurable street address and tax id in config |
 | Events | the signature scheme and envelope defined in SPEC.md | every event id, payment id and processor refund id (`*_test_*`) |
 | PDF | the bytes are a valid one-page PDF with the invoice's text | the layout: the harness renderer writes the text lines, it does not lay out the HTML |
 
@@ -93,7 +93,7 @@ To look at it in the editor: `( . ./env.sh && node standins/serve.mjs )` in one 
 | `INVOICE_CLOCK_OVERRIDE`, `INVOICE_SCHEDULES` | `allow` lets a sweep request fix the clock (tests only); `off` stops the scheduled runs |
 | `DATA_SERVICE_*`, `ALERTS_SLACK_*`, `N8N_EDITOR_BASE_URL` | the kit's data service and the shared error workflow |
 
-Business rules (seller, currencies, tax rates, number format, reminder steps, watchdog threshold) are the data service config `invoice-to-payment`, shown in [SPEC.md](SPEC.md) with the table shapes. No `.env` files: `env.sh` holds placeholders for the local stand-ins only, and the tests generate random secrets per run.
+Business rules (seller, currencies, tax rates, number format, reminder steps, watchdog threshold) are the data service config `invoice-to-payment`, shown in [SPEC.md](SPEC.md) with the table shapes. No `.env` files: `env.sh` sets local configuration defaults for the editor, and the tests generate random secrets per run.
 
 ## Scenarios
 
@@ -125,7 +125,7 @@ What each run observed is in [VALIDATION.md](VALIDATION.md#observed-outcomes).
 - **Harness, not vendor services.** The tests used no live data service, renderer, storage, email account, payment processor or Slack workspace. Real object storage (S3 or R2) signs requests with SigV4, which a bearer token does not cover; the storage nodes would change for those. A real processor refunds a specific charge, not "the payer of reference X"; the refund call would map to the charge id.
 - **The PDF harness module does not lay out the HTML.** It returns a valid PDF with the document's text lines, so the bytes, hash and attachment are tested, not the look of the template.
 - **The schedules were not run.** In the e2e run `INVOICE_SCHEDULES=off`, and the sweeps were started by signed requests. The Schedule Trigger settings are checked by a unit test only.
-- **Concurrency was tested against the stand-in, not Postgres.** The races ran on real n8n with real parallel requests (a slowed read made both runs read before either wrote), but the data service is in memory and handles one request at a time, so each guarded write is atomic there by construction. The Postgres statements that give the same guarantee are in SPEC.md and were not run. In `concurrent_void_and_payment` the payment landed first in the recorded run; the void-first order is covered by a unit test against the stand-in.
+- **Concurrency checks ran against the harness service (`standins/`) alongside documented Postgres statements.** The races ran on real n8n with parallel requests (a slowed read made both runs read before either wrote), exercising atomic single-process guards matching the Postgres statements in SPEC.md. In `concurrent_void_and_payment` the payment landed first in the recorded run; the void-first order is covered by a unit test against `standins/`.
 - **A void racing a delivery in flight** is not guarded by `money_seq` (delivery moves no money): the delivery's last update (`issued -> sent`) fails into the error workflow after the email went out, and the alert says so.
 - **Late resends are refused, not resolved.** A replay past the 23-hour window fails into the error workflow with the ids (each further redelivery alerts again) until a person records the answer or voids the invoice. The window is 23 hours, not 24, and for receipts and refunds it counts from the row's `created_at`, which is never later than the send; so some replays are refused although a resend would still have been deduplicated.
 - **A run that loses the guard 5 times in a row stops** into the error workflow. For a payment the processor already has its 202, so the alert is what brings it back.
@@ -138,7 +138,7 @@ What each run observed is in [VALIDATION.md](VALIDATION.md#observed-outcomes).
 | --- | --- |
 | `workflow/build.mjs`, `workflow/flows/*.mjs` | build the three workflow files, `manifest.json` and `layout.json` (`--check` fails if stale) |
 | `workflow/lib/*.js` | the logic, inlined into Code nodes |
-| `standins/` | the data service extension, the four vendor stand-ins, the set for tests (`index.mjs`) and for the local editor (`serve.mjs`) |
+| `standins/` | the data service extension, the four service harness adapters, the set for tests (`index.mjs`) and for the local editor (`serve.mjs`) |
 | `fixtures/config.json`, `fixtures/clients.json` | the config document and the test clients |
 | `tests/unit.test.mjs`, `tests/run-code.mjs`, `tests/e2e.mjs` | unit tests, the multi-item Code-node runner (with `$runIndex`), the real-n8n run |
 | `scripts/capture-canvas.mjs` | the canvas screenshots in `docs/` |

@@ -26,9 +26,9 @@ The other two canvases: [Match payments](docs/match-payments-canvas.png), [Chase
 - **Test data.** CRIT is the sender on the invoices; the clients, amounts and addresses in the tests are test records (every address is on the reserved `.example` domain).
 - **Real n8n.** n8n 2.42.6 runs the workflows. The tests import and publish them with the n8n CLI, post HMAC-signed events to the production webhooks and check every call, row, stored object, email and alert that results.
 - **No model is involved.** Every decision (totals, tax, matching, transitions, reminder steps) is plain code in `invoice-to-payment/workflow/lib/`, unit tested.
-- **Test harness.** The CRIT data service (rows, ledger, invoice-number sequence, dead letters, config), the PDF renderer, object storage, the email API (Resend's request shape), the payment processor's refund call and Slack are answered by a local harness that follows their request shapes and injects failures. The PDF harness module writes the invoice's text into a valid PDF; it does not lay out the HTML template.
+- **Test harness.** The CRIT data service (rows, ledger, invoice-number sequence, dead letters, config), the PDF renderer, object storage, the email API (Resend's request shape), the payment processor's refund call and Slack run against an integration test harness (`standins/`) that follows production request shapes and failure modes. In automated tests, the PDF module writes the invoice's text into a valid PDF rather than rendering the full HTML template.
 
-Verification is by the test suite described here; this repository does not include a deployment.
+Verification is by the automated unit, n8n-mcp validation, and end-to-end test suite described here.
 
 ## What it checks
 

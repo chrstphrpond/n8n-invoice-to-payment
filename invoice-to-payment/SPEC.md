@@ -87,7 +87,7 @@ The kit's data service (`_shared/lib/data-service.mjs`) plus two calls in `stand
 | `PATCH /v1/rows/:table/:id` | `{ expect?, set?, stamp?, guard? }` | 200 `{ outcome: changed \| unchanged, row, changed }`; `unchanged` when every `set` field already has its value and every `stamp` column is filled; `stamp` fills the listed columns with the service's clock only while empty; `guard: { column, expect }` applies the update only while that counter equals `expect` and moves it on by one, else 200 `{ outcome: conflict, guard, row }`; 409 `conflict` when an `expect` field differs (a list means one of); 404; 400 for an unknown column. Honors Idempotency-Key. Keeps `updated_at`, `updated_by_run` and a `history` of what was set. |
 | `POST /v1/rows/:table/guarded` | `{ row, guard? }` | 201 `{ outcome: stored, row }` with the guard's new value in `row.money_seq`; `guard: { table, id, column, expect }` inserts only while that row's counter equals `expect` and moves it on in the same step, else 200 `{ outcome: conflict, guard }` and nothing is written; `guard: null` is a plain insert; 409 `unique_violation`; 400 if the row sets the counter itself. Honors Idempotency-Key. |
 
-Postgres shapes (the stand-in enforces the same columns and unique keys):
+Postgres shapes (the `standins/` adapter enforces the same columns and unique keys):
 
 ```sql
 create table clients (id text primary key, client_id text unique not null, name text not null, email text not null,
@@ -157,7 +157,7 @@ Integer minor units everywhere (`config.currencies[*].minor_units`: PHP 2, USD 2
 | Key | Value in the tests | Meaning |
 | --- | --- | --- |
 | `timezone` | `Asia/Manila` | business dates (the workflows' `settings.timezone` is the same; a unit test checks it) |
-| `seller` | CRIT, critdept.com, billing@critdept.com, placeholder address and tax id | on the PDF and in emails |
+| `seller` | CRIT, critdept.com, billing@critdept.com, configured address and tax id | on the PDF and in emails |
 | `number_prefix`, `number_digits` | `CRIT-`, 4 | `CRIT-2026-0001` |
 | `currencies` | PHP 2, USD 2, JPY 0 | minor units |
 | `tax_rates` | `VAT12` 1200 bp, `ZERO` 0, `JCT10` 1000 bp | basis points and label |

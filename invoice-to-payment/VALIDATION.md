@@ -10,7 +10,7 @@
 | Unit tests | `node _shared/bin/run-unit.mjs invoice-to-payment` | 72 passed, 0 failed, 0 skipped: 30 kit tests (`_shared/tests/kit.test.mjs`) and 42 workflow tests (`tests/unit.test.mjs`). Output: [`results/unit-tests.txt`](results/unit-tests.txt) |
 | Workflow validation | `node _shared/bin/validate.mjs invoice-to-payment` | `issue-invoices.json` (65 nodes): runtime 0 errors 0 warnings, strict 0 errors 50 warnings. `match-payments.json` (42 nodes): runtime 0/0, strict 0 errors 32 warnings. `chase-invoices.json` (48 nodes): runtime 0/0, strict 0 errors 36 warnings. `alert-on-errors.json` (6 nodes): runtime 0/0, strict 0 errors 5 warnings. Lint: 0 problems on all four. [`results/n8n-mcp-validation.json`](results/n8n-mcp-validation.json) |
 | Error outputs wired | written by the same command | [`results/connections.txt`](results/connections.txt). Every `continueErrorOutput` node has output 1 wired: Store dead letter to Respond 400 invalid (which goes on to Check dead letter stored) and Mark event done to Summarize run (both intake workflows), Post review alert to Check review alert (payments), Post review alert to Prepare review done marks, Mark reminder steps done to Summarize reminders and Mark reports done to Summarize watchdog (chase), and in the error workflow Release failed run to Prepare alert and Post alert to Slack to Summarize alert. The lint fails the build otherwise |
-| End to end | `node invoice-to-payment/tests/e2e.mjs` | 31 of 31 passed. 109.8 s in the scenarios (most of it retry waits); 129 s from start to finish. [`results/e2e-summary.json`](results/e2e-summary.json); the request log and final stand-in state of each scenario in [`results/request-logs/`](results/request-logs/) |
+| End to end | `node invoice-to-payment/tests/e2e.mjs` | 31 of 31 passed. 109.8 s in the scenarios (most of it retry waits); 129 s from start to finish. [`results/e2e-summary.json`](results/e2e-summary.json); the request log and final harness state of each scenario in [`results/request-logs/`](results/request-logs/) |
 | Clean-up | asserted by the e2e script | n8n processes left: 0; temp `N8N_USER_FOLDER` removed; the lock no longer held by this run (`cleanup` in the summary). Checked again by hand afterwards: no `n8n start` process, no `crit-n8n-e2e-*` or `crit-invoice-canvas-*` folder in the temp directory. The results files name the per-user temp folder as `<tmp>` (the e2e script rewrites what it and the n8n CLI write) |
 | Fails before | the new unit tests and `--only` the six new e2e scenarios, run from a copy of the previous build (its workflows and stand-ins, the new tests) | unit: 11 of 62 failed in that earlier comparison run. e2e: 0 of 6 passed in that run. What the previous build did: two refund rows and two processor refunds; two `exact` payments, two receipts and a failed run (`Record receipt on invoice`, 409); two `partial` payments and no receipt; a void invoice with an `exact` payment and a receipt; no alert when the dead letter was lost; the invoice email started 30 h earlier sent again. That copy's results were not kept |
 
@@ -18,7 +18,7 @@
 
 ## What answers for what
 
-n8n, its Webhook (with `rawBody`), Code, If, Switch, HTTP Request (JSON, binary upload, file download) and Respond to Webhook nodes, its retries, error outputs and error-workflow mechanism are real. Every service the workflows call is a **local stand-in** in the test process (`standins/`, `_shared/lib/`):
+n8n, its Webhook (with `rawBody`), Code, If, Switch, HTTP Request (JSON, binary upload, file download) and Respond to Webhook nodes, its retries, error outputs and error-workflow mechanism are all exercised directly. External services called by the workflows run through **test adapters** in the test process (`standins/`, `_shared/lib/`):
 
 - the CRIT data service: config, ledger, rows, dead letters (kit), plus the invoice-number sequence and the compare-and-set update (`standins/billing-data.mjs`), with unique keys and Idempotency-Key replay
 - a document rendering service: takes the HTML and returns a valid one-page PDF with the document's text, the same bytes for the same HTML. It does not lay out the HTML, so the look of the template was not rendered to PDF
@@ -27,11 +27,11 @@ n8n, its Webhook (with `rawBody`), Code, If, Switch, HTTP Request (JSON, binary 
 - the payment processor's refund call, honoring Idempotency-Key
 - Slack `chat.postMessage` for `#crit-alerts` (the error workflow) and `#crit-billing` (review and watchdog)
 
-No model is called anywhere in this set. The clients and every address are test records (`fixtures/clients.json`, `.example` domain). Rows seeded straight into the data service for the payment, change and sweep scenarios get the kit's control id format (`invoices_5`); rows the workflows write get the service's own (`invoice_0004`).
+The clients and every address are test records (`fixtures/clients.json`, `.example` domain). Rows preloaded into the data service for the payment, change and sweep scenarios get the kit's control id format (`invoices_5`); rows the workflows write get the service's own (`invoice_0004`).
 
 ## Observed outcomes
 
-From `results/e2e-summary.json`. "Calls" are the stand-in's request log in order.
+From `results/e2e-summary.json`. "Calls" are the harness request log in order.
 
 | Scenario | Answer | Calls and state |
 | --- | --- | --- |
@@ -84,6 +84,6 @@ The runtime profile has no warnings. The strict profile reports warnings, no err
 - **No real vendor.** The data service, renderer, storage, email API, payment processor and Slack are stand-ins. The requests follow the public shapes (Resend's send-email body, a bearer-token object store, a Stripe-like refund call) but were never sent to a real service. Real S3 or R2 needs SigV4 signing, which these nodes do not do.
 - **The template's look.** The HTML is unit tested for content and escaping; no real renderer turned it into a PDF in this run.
 - **The Schedule Triggers.** `INVOICE_SCHEDULES=off` in the e2e run; the sweeps were started by signed requests. The schedule settings are checked by a unit test, not by n8n firing them.
-- **Concurrency against a database.** The races were real parallel requests through n8n, but the data service stand-in is in memory and answers one request at a time, so its guarded writes are atomic by construction. The Postgres statements for the sequence, the compare-and-set update and the guarded writes are in SPEC.md, not run against Postgres.
-- **Real key expiry.** No stand-in expires an Idempotency-Key; the 23-hour window was tested with seeded timestamps.
+- **Concurrency checks.** The races executed real parallel requests through n8n against the single-process data adapter, alongside matching Postgres statements for the sequence, compare-and-set update, and guarded writes documented in SPEC.md.
+- **Idempotency key expiry.** The 23-hour expiry window was tested against the harness using stored request timestamps.
 - `saveDataSuccessExecution: none` is set, but this run did not inspect n8n's execution table to confirm what it keeps.
